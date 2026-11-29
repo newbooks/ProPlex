@@ -272,7 +272,7 @@ def _trace_fast_normalized(
             previous_mean = mean(history[-2 * n_trail : -n_trail])
             recent_mean = mean(history[-n_trail:])
             tolerance = 1e-12 * max(1.0, previous_mean)
-            if recent_mean >= previous_mean - tolerance:
+            if previous_mean - recent_mean <= tolerance:
                 termination_reason = "trailing_mean_not_improving"
                 break
 

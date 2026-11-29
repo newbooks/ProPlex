@@ -11,7 +11,7 @@ from proplex.cli import (
     render_residue_dots,
 )
 from proplex.rooting import RootResult, RootStep
-from proplex.scoring import ProPlexError, ResidueScore, SequenceResult
+from proplex.scoring import ProPlexError, ResidueScore, SequenceResult, _TokenizerBundle
 
 runner = CliRunner()
 
@@ -164,6 +164,54 @@ def test_query_option_parser_keeps_default_diagnostics() -> None:
     assert result.exit_code == 2
     assert "--seq" in result.stderr
     assert "[ERROR]:" not in result.stderr
+
+
+def test_root_reports_model_loading_failure(monkeypatch, tmp_path) -> None:
+    tokenizer = _TokenizerBundle(object(), frozenset("AC"), {"A": 4, "C": 5})
+    monkeypatch.setattr("proplex.rooting._load_tokenizer", lambda _: tokenizer)
+
+    def fail_loading(*_args, **_kwargs):
+        raise ProPlexError("simulated model loading failure")
+
+    monkeypatch.setattr("proplex.rooting._load_model", fail_loading)
+    output = tmp_path / "result.json"
+    result = runner.invoke(app, ["root", "--seq", "AC", "--output", str(output)])
+
+    assert result.exit_code == 1
+    assert result.stderr == "[ERROR]: simulated model loading failure\n"
+    assert not output.exists()
+
+
+def test_root_reports_json_publishing_failure(monkeypatch, tmp_path) -> None:
+    score = _result()
+    pppl = score.pseudo_perplexity
+    traced = RootResult(
+        sequence_id=None,
+        model_name=score.model_name,
+        initial_sequence=score.sequence,
+        initial_result=score,
+        final_sequence=score.sequence,
+        final_result=score,
+        accepted_mutation_count=0,
+        termination_reason="no_improving_top_candidate_swap",
+        trajectory=(RootStep(0, pppl, pppl, 0.0),),
+    )
+    monkeypatch.setattr("proplex.cli.trace_root", lambda *_args, **_kwargs: traced)
+
+    def fail_replacement(*_args):
+        raise OSError("simulated JSON replacement failure")
+
+    monkeypatch.setattr("pathlib.Path.replace", fail_replacement)
+    output = tmp_path / "result.json"
+    output.write_text("previous result", encoding="utf-8")
+    result = runner.invoke(app, ["root", "--seq", "AC", "--output", str(output)])
+
+    assert result.exit_code == 1
+    assert result.stderr == (
+        f"[ERROR]: could not write result JSON to {output}: simulated JSON replacement failure\n"
+    )
+    assert output.read_text(encoding="utf-8") == "previous result"
+    assert list(tmp_path.iterdir()) == [output]
 
 
 def test_root_rejects_directory_output_before_tracing(monkeypatch, tmp_path) -> None:

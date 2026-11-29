@@ -156,6 +156,22 @@ def test_fast_mode_scores_one_selected_mutant_per_cycle_and_returns_best_seen(mo
     assert "Root cycle 4: PPPL 9; gain -1" in caplog.text
 
 
+def test_fast_mode_continues_when_mean_drop_just_exceeds_tolerance(monkeypatch):
+    profiles = {
+        "A": _sequence_result("A", 1.1, {1: "C"}),
+        "C": _sequence_result("C", 1.0999999999989, {1: "D"}),
+        "D": _sequence_result("D", 1.0999999999989),
+    }
+    monkeypatch.setattr(
+        "proplex.rooting._score_normalized", lambda sequence, *_args, **_kwargs: profiles[sequence]
+    )
+
+    result = _trace_normalized("A", object(), "fake", fast=True, n_trail=1)
+
+    assert result.accepted_mutation_count == 2
+    assert result.termination_reason == "trailing_mean_not_improving"
+
+
 def test_fast_mode_compares_finite_means_when_window_sums_overflow(monkeypatch):
     profiles = {
         "A": _sequence_result("A", 1.2e308, {1: "C"}),
