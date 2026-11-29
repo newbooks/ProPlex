@@ -12,12 +12,26 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from click import Context, UsageError
+from typer.core import TyperGroup
 
 from proplex.rooting import RootResult, _trace_fasta_records, trace_root
 from proplex.scoring import ProPlexError, SequenceResult, score_fasta, score_sequence
 
 LOG_FORMAT = "[%(levelname)s]: %(message)s"
 LOGGER = logging.getLogger(__name__)
+
+
+class RootGroup(TyperGroup):
+    """Format root option parsing errors like other root diagnostics."""
+
+    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+        try:
+            return super().parse_args(ctx, args)
+        except UsageError as exc:
+            typer.echo(f"[ERROR]: {exc.format_message()}", err=True)
+            raise typer.Exit(code=exc.exit_code) from exc
+
 
 app = typer.Typer(
     name="proplex",
@@ -34,6 +48,7 @@ query_app = typer.Typer(
     context_settings={"help_option_names": ["--help", "-h"]},
 )
 root_app = typer.Typer(
+    cls=RootGroup,
     name="root",
     help="Trace a sequence to a low-pseudo-perplexity PLM root.",
     invoke_without_command=True,

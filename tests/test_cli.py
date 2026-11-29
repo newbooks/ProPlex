@@ -140,6 +140,31 @@ def test_root_invalid_n_trail_uses_usage_error_format(value) -> None:
     assert result.stderr == "[ERROR]: --n-trail must be a positive integer.\n"
 
 
+@pytest.mark.parametrize(
+    ("options", "detail"),
+    [
+        (["--seq"], "--seq"),
+        (["--seq", "AC", "--n-trail"], "--n-trail"),
+        (["--unknown"], "--unknown"),
+    ],
+)
+def test_root_option_parser_uses_usage_error_format(options, detail) -> None:
+    result = runner.invoke(app, ["root", *options])
+
+    assert result.exit_code == 2
+    assert result.stderr.startswith("[ERROR]: ")
+    assert detail in result.stderr
+    assert len(result.stderr.splitlines()) == 1
+
+
+def test_query_option_parser_keeps_default_diagnostics() -> None:
+    result = runner.invoke(app, ["query", "--seq"])
+
+    assert result.exit_code == 2
+    assert "--seq" in result.stderr
+    assert "[ERROR]:" not in result.stderr
+
+
 def test_root_rejects_directory_output_before_tracing(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(
         "proplex.cli.trace_root",
