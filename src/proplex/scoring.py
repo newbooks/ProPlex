@@ -278,12 +278,9 @@ def _top_amino_acid_candidates(
     best_index = candidate_log_probs.argmax(dim=-1)
     best_log_probs = candidate_log_probs.gather(-1, best_index.unsqueeze(-1)).squeeze(-1)
     best_indexes = best_index.detach().cpu().tolist()
-    best_probabilities = best_log_probs.exp().detach().cpu().tolist()
     return [
-        (candidate_items[index][0], probability, log_probability)
-        for index, probability, log_probability in zip(
-            best_indexes, best_probabilities, best_log_probs.detach().cpu().tolist()
-        )
+        (candidate_items[index][0], math.exp(log_probability), log_probability)
+        for index, log_probability in zip(best_indexes, best_log_probs.detach().cpu().tolist())
     ]
 
 

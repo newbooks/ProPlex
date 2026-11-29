@@ -230,7 +230,6 @@ def _render_root_result(result: RootResult) -> str:
 
 @root_app.callback()
 def root(
-    ctx: typer.Context,
     seq: Annotated[str | None, typer.Option("--seq", help="One protein sequence string.")] = None,
     fasta: Annotated[Path | None, typer.Option("--fasta", help="One or more FASTA records.")] = None,
     fast: Annotated[
@@ -258,12 +257,6 @@ def root(
     ] = None,
 ) -> None:
     """Trace one sequence or each record in a FASTA file to its PLM root."""
-    if seq is None and fasta is None and all(
-        ctx.get_parameter_source(name).name == "DEFAULT"
-        for name in ("fast", "n_trail", "output")
-    ):
-        typer.echo(ctx.get_help())
-        raise typer.Exit(code=0)
     if seq is not None and fasta is not None:
         typer.echo("Options --seq and --fasta are mutually exclusive.", err=True)
         raise typer.Exit(code=2)
@@ -272,8 +265,19 @@ def root(
         raise typer.Exit(code=2)
 
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, force=True)
-    result_path = output or _root_default_output_path(fasta)
     try:
+        if fasta is not None and fasta.is_dir():
+            raise ProPlexError(f"FASTA input is a directory: {fasta}")
+        result_path = output or _root_default_output_path(fasta)
+        if fasta is not None:
+            same_path = result_path.resolve() == fasta.resolve()
+            if not same_path:
+                try:
+                    same_path = result_path.samefile(fasta)
+                except FileNotFoundError:
+                    pass
+            if same_path:
+                raise ProPlexError(f"output path must differ from the input FASTA: {fasta}")
         results = (
             [trace_root(seq, fast=fast, n_trail=n_trail)]
             if seq is not None

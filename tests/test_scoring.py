@@ -1,3 +1,4 @@
+import math
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -131,6 +132,16 @@ def test_top_candidate_ties_resolve_alphabetically_independent_of_token_ids() ->
     assert candidates[0][0] == "A"
     assert candidates[0][1] == pytest.approx(torch.exp(log_probs[0, 7]).item())
     assert candidates[0][2] == log_probs[0, 7].item()
+
+
+def test_top_candidate_probability_preserves_small_values() -> None:
+    log_probs = torch.tensor([[-120.0, -110.0, 0.0]], dtype=torch.float32)
+    [(symbol, probability, log_probability)] = _top_amino_acid_candidates(
+        log_probs, [("A", 0), ("C", 1)]
+    )
+    assert symbol == "C"
+    assert log_probability == -110.0
+    assert probability == math.exp(-110.0) > math.exp(-120.0)
 
 
 def test_fasta_parser_multiline_records(tmp_path: Path) -> None:

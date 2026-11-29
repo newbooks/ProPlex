@@ -123,11 +123,47 @@ def test_root_fasta_writes_json_and_final_multirecord_summary(monkeypatch, tmp_p
     }
 
 
-@pytest.mark.parametrize("options", [["--fast"], ["--output", "result.json"], ["--n-trail", "10"]])
+@pytest.mark.parametrize(
+    "options", [[], ["--fast"], ["--output", "result.json"], ["--n-trail", "10"]]
+)
 def test_root_options_without_sequence_are_usage_errors(options) -> None:
     result = runner.invoke(app, ["root", *options])
     assert result.exit_code == 2
     assert "Option --seq or --fasta is required." in result.stderr
+
+
+@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink", "default"])
+def test_root_rejects_output_alias_of_input_fasta(monkeypatch, tmp_path, alias) -> None:
+    fasta = tmp_path / "input.fasta"
+    original = ">protein\nAC\n"
+    fasta.write_text(original, encoding="utf-8")
+    output = tmp_path / "input.root.json"
+    if alias == "direct":
+        output = fasta
+    elif alias == "hardlink":
+        output.hardlink_to(fasta)
+    else:
+        output.symlink_to(fasta)
+    monkeypatch.setattr(
+        "proplex.cli._trace_fasta_records",
+        lambda *_args, **_kwargs: pytest.fail("scoring started before path validation"),
+    )
+    options = [] if alias == "default" else ["--output", str(output)]
+
+    result = runner.invoke(app, ["root", "--fasta", str(fasta), *options])
+
+    assert result.exit_code == 1
+    assert "[ERROR]: output path must differ from the input FASTA" in result.stderr
+    assert fasta.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize("path", [".", "/"])
+def test_root_reports_directory_fasta_as_an_operational_error(path) -> None:
+    result = runner.invoke(app, ["root", "--fasta", path])
+
+    assert result.exit_code == 1
+    assert "[ERROR]: FASTA input is a directory" in result.stderr
+    assert isinstance(result.exception, SystemExit)
 
 
 def test_root_seq_and_fasta_are_mutually_exclusive() -> None:
