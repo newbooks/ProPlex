@@ -6,12 +6,14 @@ import json
 import logging
 import os
 import tempfile
+import textwrap
 from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
+from proplex.rooting import RootResult, _trace_fasta_records, trace_root
 from proplex.scoring import ProPlexError, SequenceResult, score_fasta, score_sequence
 
 LOG_FORMAT = "[%(levelname)s]: %(message)s"
@@ -31,6 +33,13 @@ query_app = typer.Typer(
     add_completion=False,
     context_settings={"help_option_names": ["--help", "-h"]},
 )
+root_app = typer.Typer(
+    name="root",
+    help="Trace a sequence to a low-pseudo-perplexity PLM root.",
+    invoke_without_command=True,
+    add_completion=False,
+    context_settings={"help_option_names": ["--help", "-h"]},
+)
 
 
 def _default_output_path(fasta: Path | None) -> Path:
@@ -40,9 +49,25 @@ def _default_output_path(fasta: Path | None) -> Path:
 
 
 def _write_results(path: Path, results: list[SequenceResult]) -> None:
+    _write_json(path, [asdict(result) for result in results])
+
+
+def _write_root_results(path: Path, results: list[RootResult]) -> None:
+    payload_results = []
+    for result in results:
+        payload = asdict(result)
+        payload["trajectory"] = [
+            {key: value for key, value in step.items() if value is not None}
+            for step in payload["trajectory"]
+        ]
+        payload_results.append(payload)
+    _write_json(path, payload_results)
+
+
+def _write_json(path: Path, results: list[dict[str, object]]) -> None:
     payload = {
         "schema_version": 1,
-        "results": [asdict(result) for result in results],
+        "results": results,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
@@ -144,4 +169,116 @@ def query(
     LOGGER.info("Wrote %s result(s) to %s", len(results), result_path)
 
 
+def _root_default_output_path(fasta: Path | None) -> Path:
+    if fasta is not None:
+        return fasta.with_name(f"{fasta.stem}.root.json")
+    return Path("proplex-root.json")
+
+
+def _wrap_sequence(sequence: str) -> str:
+    return "\n".join(textwrap.wrap(sequence, width=62))
+
+
+def _render_root_result(result: RootResult) -> str:
+    label = result.sequence_id or "sequence"
+    stop_labels = {
+        "no_improving_top_candidate_swap": "no improving top-candidate swap",
+        "no_higher_local_probability_candidate": "no higher local-probability candidate",
+        "trailing_mean_not_improving": "trailing PPPL mean stopped improving",
+        "sequence_cycle_detected": "sequence cycle detected",
+    }
+    stop_label = stop_labels.get(result.termination_reason, result.termination_reason)
+    lines = [
+        f"[{label}] Initial sequence (PPPL {result.initial_result.pseudo_perplexity:.6g}):",
+        _wrap_sequence(result.initial_sequence),
+    ]
+    for step in result.trajectory[1:]:
+        assert step.position is not None
+        assert step.residue_before is not None and step.residue_after is not None
+        lines.append(
+            f"  {step.residue_before}{step.position}{step.residue_after}: "
+            f"PPPL {step.pseudo_perplexity_after:.6g}; "
+            f"gain {step.pseudo_perplexity_gain:.6g} "
+            f"({step.pseudo_perplexity_before:.6g} -> "
+            f"{step.pseudo_perplexity_after:.6g})"
+        )
+    lines.extend(
+        [
+            (
+                f"[{label}] Stopped ({stop_label}) at PPPL "
+                f"{result.final_result.pseudo_perplexity:.6g}; gain 0."
+            ),
+            f"[{label}] Final sequence (PPPL {result.final_result.pseudo_perplexity:.6g}):",
+            _wrap_sequence(result.final_sequence),
+        ]
+    )
+    return "\n".join(lines)
+
+
+@root_app.callback()
+def root(
+    ctx: typer.Context,
+    seq: Annotated[str | None, typer.Option("--seq", help="One protein sequence string.")] = None,
+    fasta: Annotated[Path | None, typer.Option("--fasta", help="One or more FASTA records.")] = None,
+    fast: Annotated[
+        bool,
+        typer.Option(
+            "--fast",
+            help="Choose each swap by its local residue-probability ratio instead of trial-scoring every site.",
+        ),
+    ] = False,
+    n_trail: Annotated[
+        int,
+        typer.Option(
+            "--n-trail",
+            min=1,
+            help="PPPL values per comparison window in fast mode (default: 10).",
+        ),
+    ] = 10,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="JSON result path; defaults beside the FASTA or to ./proplex-root.json.",
+        ),
+    ] = None,
+) -> None:
+    """Trace one sequence or each record in a FASTA file to its PLM root."""
+    if ctx.invoked_subcommand is None and seq is None and fasta is None:
+        typer.echo(ctx.get_help())
+        raise typer.Exit(code=0)
+    if seq is not None and fasta is not None:
+        typer.echo("Options --seq and --fasta are mutually exclusive.", err=True)
+        raise typer.Exit(code=2)
+    if seq is None and fasta is None:
+        typer.echo("Option --seq or --fasta is required.", err=True)
+        raise typer.Exit(code=2)
+
+    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, force=True)
+    result_path = output or _root_default_output_path(fasta)
+    try:
+        results = (
+            [trace_root(seq, fast=fast, n_trail=n_trail)]
+            if seq is not None
+            else _trace_fasta_records(fasta, fast=fast, n_trail=n_trail)  # type: ignore[arg-type]
+        )
+        _write_root_results(result_path, results)
+    except ProPlexError as exc:
+        LOGGER.error("%s", exc)
+        raise typer.Exit(code=1) from exc
+    except Exception as exc:
+        LOGGER.error("Root tracing failed: %s", exc)
+        raise typer.Exit(code=1) from exc
+
+    for result in results:
+        typer.echo(_render_root_result(result))
+    typer.echo("Root summary")
+    for result in results:
+        label = result.sequence_id or "sequence"
+        typer.echo(
+            f"{label}:\n{_wrap_sequence(result.final_sequence)}\n"
+            f"pseudo_perplexity: {result.final_result.pseudo_perplexity:.6g}"
+        )
 app.add_typer(query_app, name="query")
+app.add_typer(root_app, name="root")

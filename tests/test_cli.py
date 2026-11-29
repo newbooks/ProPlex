@@ -3,7 +3,8 @@ import json
 import pytest
 from typer.testing import CliRunner
 
-from proplex.cli import _write_results, app, render_residue_dots
+from proplex.cli import _render_root_result, _write_results, app, render_residue_dots
+from proplex.rooting import RootResult, RootStep
 from proplex.scoring import ProPlexError, ResidueScore, SequenceResult
 
 runner = CliRunner()
@@ -41,6 +42,106 @@ def test_query_help_and_bare_query_show_query_options() -> None:
         assert "--fasta" in result.stdout
         assert "--output" in result.stdout
         assert "--verbose" not in result.stdout
+
+
+def test_root_help_shows_single_sequence_and_fasta_options() -> None:
+    result = runner.invoke(app, ["root", "--help"])
+    assert result.exit_code == 0
+    assert "--seq" in result.stdout
+    assert "--fasta" in result.stdout
+    assert "--output" in result.stdout
+    assert "--fast" in result.stdout
+    assert "--n-trail" in result.stdout
+
+
+def test_root_fasta_writes_json_and_final_multirecord_summary(monkeypatch, tmp_path) -> None:
+    def root_result(record_id: str, sequence: str, pppl: float) -> RootResult:
+        scored = SequenceResult(
+            sequence=sequence,
+            sequence_id=record_id,
+            model_name="fake",
+            length=len(sequence),
+            mean_log_probability=-1.0,
+            pseudo_perplexity=pppl,
+            psn=1 / pppl,
+            residue_scores=(ResidueScore(1, sequence[0], -1.0, 0.2, sequence[0], 0.2),),
+        )
+        return RootResult(
+            sequence_id=record_id,
+            model_name="fake",
+            initial_sequence=sequence,
+            initial_result=scored,
+            final_sequence=sequence,
+            final_result=scored,
+            accepted_mutation_count=0,
+            termination_reason="no_improving_top_candidate_swap",
+            trajectory=(RootStep(0, pppl, pppl, 0.0),),
+        )
+
+    fasta = tmp_path / "proteins.fasta"
+    fasta.write_text(">first\nAC\n>second\nDE\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "proplex.cli._trace_fasta_records",
+        lambda path, **_kwargs: [
+            root_result("first", "AC", 2.0),
+            root_result("second", "DE", 1.5),
+        ],
+    )
+
+    result = runner.invoke(app, ["root", "--fasta", str(fasta)])
+
+    assert result.exit_code == 0
+    summary = result.stdout.split("Root summary", maxsplit=1)[1]
+    assert summary.index("first:\nAC\npseudo_perplexity: 2") < summary.index(
+        "second:\nDE\npseudo_perplexity: 1.5"
+    )
+    assert "Stopped (no improving top-candidate swap) at PPPL 2; gain 0" in result.stdout
+    output = tmp_path / "proteins.root.json"
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert [entry["sequence_id"] for entry in payload["results"]] == ["first", "second"]
+    assert payload["results"][0]["final_sequence"] == "AC"
+    assert payload["results"][1]["final_result"]["pseudo_perplexity"] == 1.5
+    initial_step = payload["results"][0]["trajectory"][0]
+    assert initial_step == {
+        "step": 0,
+        "pseudo_perplexity_before": 2.0,
+        "pseudo_perplexity_after": 2.0,
+        "pseudo_perplexity_gain": 0.0,
+    }
+
+
+def test_root_seq_and_fasta_are_mutually_exclusive() -> None:
+    result = runner.invoke(app, ["root", "--seq", "AC", "--fasta", "input.fa"])
+    assert result.exit_code == 2
+    assert "mutually exclusive" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("reason", "description"),
+    [
+        ("trailing_mean_not_improving", "trailing PPPL mean stopped improving"),
+        ("sequence_cycle_detected", "sequence cycle detected"),
+    ],
+)
+def test_root_screen_reports_actual_fast_termination_reason(reason, description) -> None:
+    score = _result("protein")
+    result = RootResult(
+        sequence_id="protein",
+        model_name="fake",
+        initial_sequence=score.sequence,
+        initial_result=score,
+        final_sequence=score.sequence,
+        final_result=score,
+        accepted_mutation_count=0,
+        termination_reason=reason,
+        trajectory=(RootStep(0, score.pseudo_perplexity, score.pseudo_perplexity, 0.0),),
+        search_mode="fast",
+        n_trail=10,
+    )
+
+    rendered = _render_root_result(result)
+    assert f"Stopped ({description})" in rendered
+    assert "no improving top-candidate swap remains" not in rendered
 
 
 def test_seq_option_writes_complete_json_and_summary(monkeypatch, tmp_path) -> None:

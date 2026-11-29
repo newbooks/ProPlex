@@ -207,7 +207,12 @@ def _load_tokenizer(model_name: str) -> _TokenizerBundle:
         raise ProPlexError(f"could not initialize tokenizer for {model_name}: {exc}") from exc
 
 
-def _load_model(model_name: str, tokenizer_bundle: _TokenizerBundle | None = None) -> _ModelBundle:
+def _load_model(
+    model_name: str,
+    tokenizer_bundle: _TokenizerBundle | None = None,
+    *,
+    log_status: bool = True,
+) -> _ModelBundle:
     """Load ESM-2 weights after input has passed tokenizer-derived validation."""
     try:
         with _quiet_native_stderr():
@@ -216,13 +221,15 @@ def _load_model(model_name: str, tokenizer_bundle: _TokenizerBundle | None = Non
 
         if tokenizer_bundle is None:
             tokenizer_bundle = _load_tokenizer(model_name)
-        LOGGER.info("Loading ESM-2 model %s", model_name)
+        if log_status:
+            LOGGER.info("Loading ESM-2 model %s", model_name)
         model = AutoModelForMaskedLM.from_pretrained(model_name)
 
         device = torch.device("cuda" if _silence_cuda_probe_stderr() else "cpu")
         model.eval()
         model.to(device)
-        LOGGER.info("ESM-2 model ready on %s", device)
+        if log_status:
+            LOGGER.info("ESM-2 model ready on %s", device)
         return _ModelBundle(
             tokenizer=tokenizer_bundle.tokenizer,
             model=model,
@@ -282,6 +289,8 @@ def _score_normalized(
     bundle: _ModelBundle,
     model_name: str,
     sequence_id: str | None,
+    *,
+    log_progress: bool = True,
 ) -> SequenceResult:
     import torch
 
@@ -349,11 +358,12 @@ def _score_normalized(
             log_probabilities.extend(float(value) for value in selected)
             top_candidates.extend(_top_amino_acid_candidates(log_probs, candidate_items))
             completed = min(offset + len(batch), len(targets))
-            LOGGER.info(
-                "Residue scoring progress: %s / %s residues",
-                f"{completed:,}",
-                f"{len(targets):,}",
-            )
+            if log_progress:
+                LOGGER.info(
+                    "Residue scoring progress: %s / %s residues",
+                    f"{completed:,}",
+                    f"{len(targets):,}",
+                )
 
     if len(log_probabilities) != len(sequence):
         raise ProPlexError("inference did not return exactly one probability per residue")
