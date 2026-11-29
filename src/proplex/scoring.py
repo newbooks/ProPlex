@@ -56,6 +56,7 @@ class ResidueScore:
     probability: float
     top_candidate: str
     top_candidate_probability: float
+    top_candidate_log_probability: float | None = None
 
 
 @dataclass(frozen=True)
@@ -207,7 +208,12 @@ def _load_tokenizer(model_name: str) -> _TokenizerBundle:
         raise ProPlexError(f"could not initialize tokenizer for {model_name}: {exc}") from exc
 
 
-def _load_model(model_name: str, tokenizer_bundle: _TokenizerBundle | None = None) -> _ModelBundle:
+def _load_model(
+    model_name: str,
+    tokenizer_bundle: _TokenizerBundle | None = None,
+    *,
+    log_status: bool = True,
+) -> _ModelBundle:
     """Load ESM-2 weights after input has passed tokenizer-derived validation."""
     try:
         with _quiet_native_stderr():
@@ -216,13 +222,15 @@ def _load_model(model_name: str, tokenizer_bundle: _TokenizerBundle | None = Non
 
         if tokenizer_bundle is None:
             tokenizer_bundle = _load_tokenizer(model_name)
-        LOGGER.info("Loading ESM-2 model %s", model_name)
+        if log_status:
+            LOGGER.info("Loading ESM-2 model %s", model_name)
         model = AutoModelForMaskedLM.from_pretrained(model_name)
 
         device = torch.device("cuda" if _silence_cuda_probe_stderr() else "cpu")
         model.eval()
         model.to(device)
-        LOGGER.info("ESM-2 model ready on %s", device)
+        if log_status:
+            LOGGER.info("ESM-2 model ready on %s", device)
         return _ModelBundle(
             tokenizer=tokenizer_bundle.tokenizer,
             model=model,
@@ -259,7 +267,7 @@ def _normalize_sequence(sequence: str, accepted: frozenset[str]) -> str:
 
 def _top_amino_acid_candidates(
     log_probs: Any, candidate_items: list[tuple[str, int]]
-) -> list[tuple[str, float]]:
+) -> list[tuple[str, float, float]]:
     """Select the best amino-acid token, breaking equal scores alphabetically."""
     import torch
 
@@ -270,10 +278,9 @@ def _top_amino_acid_candidates(
     best_index = candidate_log_probs.argmax(dim=-1)
     best_log_probs = candidate_log_probs.gather(-1, best_index.unsqueeze(-1)).squeeze(-1)
     best_indexes = best_index.detach().cpu().tolist()
-    best_probabilities = best_log_probs.exp().detach().cpu().tolist()
     return [
-        (candidate_items[index][0], float(probability))
-        for index, probability in zip(best_indexes, best_probabilities)
+        (candidate_items[index][0], math.exp(log_probability), log_probability)
+        for index, log_probability in zip(best_indexes, best_log_probs.detach().cpu().tolist())
     ]
 
 
@@ -282,6 +289,8 @@ def _score_normalized(
     bundle: _ModelBundle,
     model_name: str,
     sequence_id: str | None,
+    *,
+    log_progress: bool = True,
 ) -> SequenceResult:
     import torch
 
@@ -293,7 +302,7 @@ def _score_normalized(
         targets.append((position, residue, start, end))
 
     log_probabilities: list[float] = []
-    top_candidates: list[tuple[str, float]] = []
+    top_candidates: list[tuple[str, float, float]] = []
     candidate_items = sorted(bundle.residue_token_ids.items())
     with warnings.catch_warnings(), torch.inference_mode():
         warnings.filterwarnings(
@@ -346,18 +355,28 @@ def _score_normalized(
             target_tensor = torch.tensor(target_ids, device=bundle.device)
             log_probs = torch.log_softmax(logits[rows, positions].float(), dim=-1)
             selected = log_probs[rows, target_tensor].detach().cpu().tolist()
-            log_probabilities.extend(float(value) for value in selected)
-            top_candidates.extend(_top_amino_acid_candidates(log_probs, candidate_items))
+            candidates = _top_amino_acid_candidates(log_probs, candidate_items)
+            if not all(map(math.isfinite, selected)) or not all(
+                math.isfinite(log_probability) for _, _, log_probability in candidates
+            ):
+                raise ProPlexError("ESM-2 returned non-finite residue log probabilities")
+            log_probabilities.extend(selected)
+            top_candidates.extend(candidates)
             completed = min(offset + len(batch), len(targets))
-            LOGGER.info(
-                "Residue scoring progress: %s / %s residues",
-                f"{completed:,}",
-                f"{len(targets):,}",
-            )
+            if log_progress:
+                LOGGER.info(
+                    "Residue scoring progress: %s / %s residues",
+                    f"{completed:,}",
+                    f"{len(targets):,}",
+                )
 
     if len(log_probabilities) != len(sequence):
         raise ProPlexError("inference did not return exactly one probability per residue")
     mean_log_probability = math.fsum(log_probabilities) / len(sequence)
+    try:
+        pseudo_perplexity = math.exp(-mean_log_probability)
+    except OverflowError as exc:
+        raise ProPlexError("ESM-2 pseudo-perplexity exceeds the finite range") from exc
     scores = tuple(
         ResidueScore(
             position=position,
@@ -366,6 +385,7 @@ def _score_normalized(
             probability=math.exp(log_probability),
             top_candidate=top_candidates[position - 1][0],
             top_candidate_probability=top_candidates[position - 1][1],
+            top_candidate_log_probability=top_candidates[position - 1][2],
         )
         for position, (residue, log_probability) in enumerate(
             zip(sequence, log_probabilities), start=1
@@ -377,7 +397,7 @@ def _score_normalized(
         model_name=model_name,
         length=len(sequence),
         mean_log_probability=mean_log_probability,
-        pseudo_perplexity=math.exp(-mean_log_probability),
+        pseudo_perplexity=pseudo_perplexity,
         psn=math.exp(mean_log_probability),
         residue_scores=scores,
     )

@@ -244,20 +244,33 @@ The example uses a conservative 1022-residue limit (1024 tokens including bounda
 
 Exact scoring requires one masked example per residue, even when batched. For future acceleration, compare residue subsampling or the One Fell Swoop approximation against exact scores before adopting either method.
 
-### Proposed command-line interface
+### Command-line interface
 
 ```bash
 proplex query --fasta query.fasta --output scores.json
+proplex root --seq MKTAYIAKQRQISFVKSHFSRQ --fast --n-trail 10
 ```
 
-Example output (illustrative):
+`proplex query` reports sequence and residue-level scores. `proplex root`
+traces each input sequence toward a PLM-defined low-pseudo-perplexity endpoint.
+By default, root mode evaluates each proposed single-residue mutant with a full
+PPPL score. The optional `--fast` mode ranks substitutions by their local
+masked probability ratio, scores one selected mutant per cycle, and stops when
+the mean PPPL of the latest `n_trail` values stops improving against the
+preceding window. Fast mode is a heuristic and returns the best-PPPL sequence
+encountered during its trajectory.
+
+Both commands accept `--seq` or `--fasta`; root mode supports multiple FASTA
+records and prints a final root sequence/PPPL summary. The scoring API is
+importable, for example `from proplex import trace_root` for one sequence.
+
+Example query output (illustrative):
 
 ```tsv
 sequence_id	length	mean_log_probability	pseudo_perplexity	psn
 example	5	-0.4225	1.526	0.6553
 ```
 
-The interface is a design proposal, not an implemented command.
 
 ## Validation plan
 

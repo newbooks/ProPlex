@@ -29,7 +29,8 @@ quantity is the MLM head's log-probability for the original amino acid.
    - `mean_log_probability`, `pseudo_perplexity`, and `psn`: finite floats;
    - `residue_scores`: ordered per-residue records containing one-based
      `position`, `residue`, `log_probability`, `probability`,
-     `top_candidate`, and `top_candidate_probability`.
+     `top_candidate`, `top_candidate_probability`, and
+     `top_candidate_log_probability`.
 3. Keep model/tokenizer loading lazy. Importing `proplex`, calling CLI help,
    parsing FASTA, or planning windows must not download or initialize model
    weights. Load the default model only when a valid scoring request is made.
@@ -150,7 +151,7 @@ sequence scoring calculation. Each FASTA record is scored independently.
    after each inference batch.
 4. Always write a JSON file containing all results, including every residue's
    position, observed symbol/probability/log-probability, and top candidate
-   symbol/probability. The top-level JSON
+   symbol/probability/log-probability. The top-level JSON
    object contains `schema_version: 1` and a `results` array of complete
    `SequenceResult` objects. Write UTF-8, indented JSON with a final newline;
    publish through a temporary file and atomic replacement so interrupted

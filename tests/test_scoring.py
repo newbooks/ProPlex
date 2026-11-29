@@ -1,3 +1,4 @@
+import math
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -5,9 +6,10 @@ from pathlib import Path
 import pytest
 import torch
 
-from proplex import SequenceResult, score_sequence
+from proplex import SequenceResult, score_sequence, trace_root
 from proplex.scoring import (
     DEFAULT_MODEL,
+    ProPlexError,
     _ModelBundle,
     _normalize_sequence,
     _prepare_sequence,
@@ -58,6 +60,28 @@ def fake_tokenizer_bundle(bundle: _ModelBundle | None = None) -> _TokenizerBundl
         accepted_residues=model_bundle.accepted_residues,
         residue_token_ids=model_bundle.residue_token_ids,
     )
+
+
+def test_exact_root_fails_when_a_trial_has_non_finite_scores(monkeypatch) -> None:
+    class InvalidTrialModel(FakeModel):
+        calls = 0
+
+        def __call__(self, input_ids, attention_mask):
+            self.calls += 1
+            output = super().__call__(input_ids, attention_mask)
+            if self.calls == 2:
+                output.logits.fill_(float("nan"))
+            return output
+
+    model = InvalidTrialModel()
+    bundle = replace(fake_bundle(), model=model)
+    monkeypatch.setattr("proplex.rooting._load_tokenizer", lambda _: fake_tokenizer_bundle(bundle))
+    monkeypatch.setattr("proplex.rooting._load_model", lambda *_args, **_kwargs: bundle)
+
+    with pytest.raises(ProPlexError, match="non-finite residue log probabilities"):
+        trace_root("C")
+
+    assert model.calls == 2
 
 
 def test_sequence_normalization_and_alphabet() -> None:
@@ -130,6 +154,17 @@ def test_top_candidate_ties_resolve_alphabetically_independent_of_token_ids() ->
     candidates = _top_amino_acid_candidates(log_probs, [("B", 3), ("A", 7)])
     assert candidates[0][0] == "A"
     assert candidates[0][1] == pytest.approx(torch.exp(log_probs[0, 7]).item())
+    assert candidates[0][2] == log_probs[0, 7].item()
+
+
+def test_top_candidate_probability_preserves_small_values() -> None:
+    log_probs = torch.tensor([[-120.0, -110.0, 0.0]], dtype=torch.float32)
+    [(symbol, probability, log_probability)] = _top_amino_acid_candidates(
+        log_probs, [("A", 0), ("C", 1)]
+    )
+    assert symbol == "C"
+    assert log_probability == -110.0
+    assert probability == math.exp(-110.0) > math.exp(-120.0)
 
 
 def test_fasta_parser_multiline_records(tmp_path: Path) -> None:
