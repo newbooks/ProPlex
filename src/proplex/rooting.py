@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import mean
 
 from proplex.scoring import (
     DEFAULT_MODEL,
@@ -269,8 +269,8 @@ def _trace_fast_normalized(
         LOGGER.info("Root cycle %s: PPPL %.6g; gain %.6g", cycle, after, actual_gain)
 
         if len(history) >= 2 * n_trail:
-            previous_mean = math.fsum(history[-2 * n_trail : -n_trail]) / n_trail
-            recent_mean = math.fsum(history[-n_trail:]) / n_trail
+            previous_mean = mean(history[-2 * n_trail : -n_trail])
+            recent_mean = mean(history[-n_trail:])
             tolerance = 1e-12 * max(1.0, previous_mean)
             if recent_mean >= previous_mean - tolerance:
                 termination_reason = "trailing_mean_not_improving"

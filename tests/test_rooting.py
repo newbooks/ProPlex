@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import replace
 
@@ -43,6 +44,7 @@ def _sequence_result(
 
 
 def test_root_search_selects_largest_actual_pppl_drop_and_reuses_trial_score(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="proplex.rooting")
     profiles = {
         "AC": _sequence_result("AC", 10.0, {1: "D", 2: "E"}),
         "DC": _sequence_result("DC", 9.0),
@@ -129,6 +131,7 @@ def test_fast_mode_skips_equal_log_probabilities(monkeypatch):
 
 
 def test_fast_mode_scores_one_selected_mutant_per_cycle_and_returns_best_seen(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="proplex.rooting")
     candidates = {"A": {1: "B"}, "B": {1: "C"}, "C": {1: "D"}, "D": {1: "E"}}
     pppl = {"A": 10.0, "B": 9.0, "C": 8.0, "D": 8.0, "E": 9.0}
     profiles = {
@@ -151,6 +154,24 @@ def test_fast_mode_scores_one_selected_mutant_per_cycle_and_returns_best_seen(mo
     assert result.n_trail == 2
     assert result.termination_reason == "trailing_mean_not_improving"
     assert "Root cycle 4: PPPL 9; gain -1" in caplog.text
+
+
+def test_fast_mode_compares_finite_means_when_window_sums_overflow(monkeypatch):
+    profiles = {
+        "A": _sequence_result("A", 1.2e308, {1: "C"}),
+        "C": _sequence_result("C", 1.2e308, {1: "D"}),
+        "D": _sequence_result("D", 1.2e308, {1: "E"}),
+        "E": _sequence_result("E", 1.2e308),
+    }
+    monkeypatch.setattr(
+        "proplex.rooting._score_normalized", lambda sequence, *_args, **_kwargs: profiles[sequence]
+    )
+
+    result = _trace_normalized("A", object(), "fake", fast=True, n_trail=2)
+
+    assert result.termination_reason == "trailing_mean_not_improving"
+    assert result.accepted_mutation_count == 3
+    assert result.final_result.pseudo_perplexity == 1.2e308
 
 
 def test_fast_mode_selects_the_largest_probability_ratio(monkeypatch):
