@@ -240,13 +240,13 @@ def root(
         ),
     ] = False,
     n_trail: Annotated[
-        int,
+        str,
         typer.Option(
             "--n-trail",
-            min=1,
+            metavar="INTEGER",
             help="PPPL values per comparison window in fast mode (default: 10).",
         ),
-    ] = 10,
+    ] = "10",
     output: Annotated[
         Path | None,
         typer.Option(
@@ -258,17 +258,26 @@ def root(
 ) -> None:
     """Trace one sequence or each record in a FASTA file to its PLM root."""
     if seq is not None and fasta is not None:
-        typer.echo("Options --seq and --fasta are mutually exclusive.", err=True)
+        typer.echo("[ERROR]: Options --seq and --fasta are mutually exclusive.", err=True)
         raise typer.Exit(code=2)
     if seq is None and fasta is None:
-        typer.echo("Option --seq or --fasta is required.", err=True)
+        typer.echo("[ERROR]: Option --seq or --fasta is required.", err=True)
         raise typer.Exit(code=2)
+    try:
+        trail_size = int(n_trail)
+        if trail_size < 1:
+            raise ValueError
+    except ValueError as exc:
+        typer.echo("[ERROR]: --n-trail must be a positive integer.", err=True)
+        raise typer.Exit(code=2) from exc
 
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, force=True)
     try:
         if fasta is not None and fasta.is_dir():
             raise ProPlexError(f"FASTA input is a directory: {fasta}")
         result_path = output or _root_default_output_path(fasta)
+        if result_path.is_dir():
+            raise ProPlexError(f"output path is a directory: {result_path}")
         if fasta is not None:
             same_path = result_path.resolve() == fasta.resolve()
             if not same_path:
@@ -279,9 +288,9 @@ def root(
             if same_path:
                 raise ProPlexError(f"output path must differ from the input FASTA: {fasta}")
         results = (
-            [trace_root(seq, fast=fast, n_trail=n_trail)]
+            [trace_root(seq, fast=fast, n_trail=trail_size)]
             if seq is not None
-            else _trace_fasta_records(fasta, fast=fast, n_trail=n_trail)  # type: ignore[arg-type]
+            else _trace_fasta_records(fasta, fast=fast, n_trail=trail_size)  # type: ignore[arg-type]
         )
         _write_root_results(result_path, results)
     except ProPlexError as exc:

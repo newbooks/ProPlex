@@ -129,7 +129,27 @@ def test_root_fasta_writes_json_and_final_multirecord_summary(monkeypatch, tmp_p
 def test_root_options_without_sequence_are_usage_errors(options) -> None:
     result = runner.invoke(app, ["root", *options])
     assert result.exit_code == 2
-    assert "Option --seq or --fasta is required." in result.stderr
+    assert "[ERROR]: Option --seq or --fasta is required." in result.stderr
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "invalid"])
+def test_root_invalid_n_trail_uses_usage_error_format(value) -> None:
+    result = runner.invoke(app, ["root", "--seq", "AC", "--n-trail", value])
+
+    assert result.exit_code == 2
+    assert result.stderr == "[ERROR]: --n-trail must be a positive integer.\n"
+
+
+def test_root_rejects_directory_output_before_tracing(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(
+        "proplex.cli.trace_root",
+        lambda *_args, **_kwargs: pytest.fail("tracing started before output validation"),
+    )
+
+    result = runner.invoke(app, ["root", "--seq", "AC", "--output", str(tmp_path)])
+
+    assert result.exit_code == 1
+    assert "[ERROR]: output path is a directory" in result.stderr
 
 
 @pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink", "default"])
@@ -169,7 +189,7 @@ def test_root_reports_directory_fasta_as_an_operational_error(path) -> None:
 def test_root_seq_and_fasta_are_mutually_exclusive() -> None:
     result = runner.invoke(app, ["root", "--seq", "AC", "--fasta", "input.fa"])
     assert result.exit_code == 2
-    assert "mutually exclusive" in result.stderr
+    assert "[ERROR]: Options --seq and --fasta are mutually exclusive." in result.stderr
 
 
 @pytest.mark.parametrize(
