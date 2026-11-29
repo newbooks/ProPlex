@@ -9,7 +9,7 @@ import tempfile
 import textwrap
 from dataclasses import asdict
 from pathlib import Path
-from stat import S_ISDIR
+from stat import S_ISDIR, S_ISREG
 from typing import Annotated
 
 import typer
@@ -305,6 +305,13 @@ def root(
                     pass
             if same_path:
                 raise ProPlexError(f"output path must differ from the input FASTA: {fasta}")
+        try:
+            output_mode = result_path.lstat().st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            if not S_ISREG(output_mode):
+                raise ProPlexError(f"output path is not a regular file: {result_path}")
         results = (
             [trace_root(seq, fast=fast, n_trail=trail_size)]
             if seq is not None

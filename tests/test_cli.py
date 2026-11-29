@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 
 import pytest
 from typer.testing import CliRunner
@@ -231,6 +233,28 @@ def test_root_rejects_directory_output_before_tracing(monkeypatch, tmp_path) -> 
 
     assert result.exit_code == 1
     assert "[ERROR]: output path is a directory" in result.stderr
+
+
+@pytest.mark.parametrize("kind", ["fifo", "symlink"])
+def test_root_rejects_non_regular_output_before_tracing(monkeypatch, tmp_path, kind) -> None:
+    output = tmp_path / "result.json"
+    if kind == "fifo":
+        os.mkfifo(output)
+    else:
+        target = tmp_path / "target"
+        target.touch()
+        output.symlink_to(target)
+    original_type = stat.S_IFMT(output.lstat().st_mode)
+    monkeypatch.setattr(
+        "proplex.cli.trace_root",
+        lambda *_args, **_kwargs: pytest.fail("tracing started before output validation"),
+    )
+
+    result = runner.invoke(app, ["root", "--seq", "AC", "--output", str(output)])
+
+    assert result.exit_code == 1
+    assert result.stderr == f"[ERROR]: output path is not a regular file: {output}\n"
+    assert stat.S_IFMT(output.lstat().st_mode) == original_type
 
 
 def test_root_rejects_file_ancestor_before_tracing(monkeypatch, tmp_path) -> None:

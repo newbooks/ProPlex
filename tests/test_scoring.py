@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 import torch
 
-from proplex import SequenceResult, score_sequence
+from proplex import SequenceResult, score_sequence, trace_root
 from proplex.scoring import (
     DEFAULT_MODEL,
+    ProPlexError,
     _ModelBundle,
     _normalize_sequence,
     _prepare_sequence,
@@ -59,6 +60,28 @@ def fake_tokenizer_bundle(bundle: _ModelBundle | None = None) -> _TokenizerBundl
         accepted_residues=model_bundle.accepted_residues,
         residue_token_ids=model_bundle.residue_token_ids,
     )
+
+
+def test_exact_root_fails_when_a_trial_has_non_finite_scores(monkeypatch) -> None:
+    class InvalidTrialModel(FakeModel):
+        calls = 0
+
+        def __call__(self, input_ids, attention_mask):
+            self.calls += 1
+            output = super().__call__(input_ids, attention_mask)
+            if self.calls == 2:
+                output.logits.fill_(float("nan"))
+            return output
+
+    model = InvalidTrialModel()
+    bundle = replace(fake_bundle(), model=model)
+    monkeypatch.setattr("proplex.rooting._load_tokenizer", lambda _: fake_tokenizer_bundle(bundle))
+    monkeypatch.setattr("proplex.rooting._load_model", lambda *_args, **_kwargs: bundle)
+
+    with pytest.raises(ProPlexError, match="non-finite residue log probabilities"):
+        trace_root("C")
+
+    assert model.calls == 2
 
 
 def test_sequence_normalization_and_alphabet() -> None:

@@ -355,8 +355,13 @@ def _score_normalized(
             target_tensor = torch.tensor(target_ids, device=bundle.device)
             log_probs = torch.log_softmax(logits[rows, positions].float(), dim=-1)
             selected = log_probs[rows, target_tensor].detach().cpu().tolist()
-            log_probabilities.extend(float(value) for value in selected)
-            top_candidates.extend(_top_amino_acid_candidates(log_probs, candidate_items))
+            candidates = _top_amino_acid_candidates(log_probs, candidate_items)
+            if not all(map(math.isfinite, selected)) or not all(
+                math.isfinite(log_probability) for _, _, log_probability in candidates
+            ):
+                raise ProPlexError("ESM-2 returned non-finite residue log probabilities")
+            log_probabilities.extend(selected)
+            top_candidates.extend(candidates)
             completed = min(offset + len(batch), len(targets))
             if log_progress:
                 LOGGER.info(
@@ -368,6 +373,10 @@ def _score_normalized(
     if len(log_probabilities) != len(sequence):
         raise ProPlexError("inference did not return exactly one probability per residue")
     mean_log_probability = math.fsum(log_probabilities) / len(sequence)
+    try:
+        pseudo_perplexity = math.exp(-mean_log_probability)
+    except OverflowError as exc:
+        raise ProPlexError("ESM-2 pseudo-perplexity exceeds the finite range") from exc
     scores = tuple(
         ResidueScore(
             position=position,
@@ -388,7 +397,7 @@ def _score_normalized(
         model_name=model_name,
         length=len(sequence),
         mean_log_probability=mean_log_probability,
-        pseudo_perplexity=math.exp(-mean_log_probability),
+        pseudo_perplexity=pseudo_perplexity,
         psn=math.exp(mean_log_probability),
         residue_scores=scores,
     )
