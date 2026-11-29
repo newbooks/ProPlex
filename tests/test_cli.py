@@ -1,6 +1,8 @@
+import errno
 import json
 import os
 import stat
+from contextlib import contextmanager
 
 import pytest
 from typer.testing import CliRunner
@@ -16,6 +18,20 @@ from proplex.rooting import RootResult, RootStep
 from proplex.scoring import ProPlexError, ResidueScore, SequenceResult, _TokenizerBundle
 
 runner = CliRunner()
+
+
+@contextmanager
+def _require_filesystem_capability(feature: str):
+    try:
+        yield
+    except NotImplementedError as exc:
+        pytest.skip(f"{feature} unavailable: {exc}")
+    except OSError as exc:
+        if exc.errno in {
+            errno.EACCES, errno.EPERM, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP
+        } or getattr(exc, "winerror", None) in {50, 1314}:
+            pytest.skip(f"{feature} unavailable: {exc}")
+        raise
 
 
 def _result(sequence_id: str | None = None) -> SequenceResult:
@@ -239,11 +255,16 @@ def test_root_rejects_directory_output_before_tracing(monkeypatch, tmp_path) -> 
 def test_root_rejects_non_regular_output_before_tracing(monkeypatch, tmp_path, kind) -> None:
     output = tmp_path / "result.json"
     if kind == "fifo":
-        os.mkfifo(output)
+        mkfifo = getattr(os, "mkfifo", None)
+        if mkfifo is None:
+            pytest.skip("FIFO creation is unavailable on this platform")
+        with _require_filesystem_capability("FIFO creation"):
+            mkfifo(output)
     else:
         target = tmp_path / "target"
         target.touch()
-        output.symlink_to(target)
+        with _require_filesystem_capability("symlink creation"):
+            output.symlink_to(target)
     original_type = stat.S_IFMT(output.lstat().st_mode)
     monkeypatch.setattr(
         "proplex.cli.trace_root",
@@ -281,9 +302,11 @@ def test_root_rejects_output_alias_of_input_fasta(monkeypatch, tmp_path, alias) 
     if alias == "direct":
         output = fasta
     elif alias == "hardlink":
-        output.hardlink_to(fasta)
+        with _require_filesystem_capability("hard link creation"):
+            output.hardlink_to(fasta)
     else:
-        output.symlink_to(fasta)
+        with _require_filesystem_capability("symlink creation"):
+            output.symlink_to(fasta)
     monkeypatch.setattr(
         "proplex.cli._trace_fasta_records",
         lambda *_args, **_kwargs: pytest.fail("scoring started before path validation"),
