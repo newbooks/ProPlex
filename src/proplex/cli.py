@@ -58,9 +58,12 @@ def _write_root_results(path: Path, results: list[RootResult]) -> None:
         payload = asdict(result)
         trajectory = []
         for step in payload["trajectory"]:
-            step_payload = {key: value for key, value in step.items() if value is not None}
-            if result.search_mode != "fast":
-                step_payload.pop("local_log_probability_gain", None)
+            step_payload = {
+                key: value
+                for key, value in step.items()
+                if value is not None
+                and (result.search_mode == "fast" or key != "local_log_probability_gain")
+            }
             trajectory.append(step_payload)
         payload["trajectory"] = trajectory
         payload_results.append(payload)
@@ -209,8 +212,8 @@ def _render_root_result(result: RootResult) -> str:
     lines.extend(
         [
             (
-                f"[{label}] Stopped ({stop_label}) at PPPL "
-                f"{stop_pppl:.6g}; gain 0."
+                f"[{label}] Stopped ({stop_label}); terminal PPPL {stop_pppl:.6g}; "
+                f"final root PPPL {result.final_result.pseudo_perplexity:.6g}."
             ),
             f"[{label}] Final sequence (PPPL {result.final_result.pseudo_perplexity:.6g}):",
             _wrap_sequence(result.final_sequence),

@@ -101,7 +101,10 @@ def test_root_fasta_writes_json_and_final_multirecord_summary(monkeypatch, tmp_p
     assert summary.index("first:\nAC\npseudo_perplexity: 2") < summary.index(
         "second:\nDE\npseudo_perplexity: 1.5"
     )
-    assert "Stopped (no improving top-candidate swap) at PPPL 2; gain 0" in result.stdout
+    assert (
+        "Stopped (no improving top-candidate swap); terminal PPPL 2; final root PPPL 2."
+        in result.stdout
+    )
     output = tmp_path / "proteins.root.json"
     payload = json.loads(output.read_text(encoding="utf-8"))
     assert [entry["sequence_id"] for entry in payload["results"]] == ["first", "second"]
@@ -209,7 +212,10 @@ def test_fast_stop_displays_terminal_pppl_and_keeps_best_root_score() -> None:
     )
 
     rendered = _render_root_result(result)
-    assert "Stopped (trailing PPPL mean stopped improving) at PPPL 9; gain 0" in rendered
+    assert (
+        "Stopped (trailing PPPL mean stopped improving); terminal PPPL 9; "
+        "final root PPPL 8."
+    ) in rendered
     assert "Final sequence (PPPL 8)" in rendered
 
 
