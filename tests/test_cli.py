@@ -3,7 +3,13 @@ import json
 import pytest
 from typer.testing import CliRunner
 
-from proplex.cli import _render_root_result, _write_results, app, render_residue_dots
+from proplex.cli import (
+    _render_root_result,
+    _write_results,
+    _write_root_results,
+    app,
+    render_residue_dots,
+)
 from proplex.rooting import RootResult, RootStep
 from proplex.scoring import ProPlexError, ResidueScore, SequenceResult
 
@@ -142,6 +148,69 @@ def test_root_screen_reports_actual_fast_termination_reason(reason, description)
     rendered = _render_root_result(result)
     assert f"Stopped ({description})" in rendered
     assert "no improving top-candidate swap remains" not in rendered
+
+
+def test_exact_root_json_omits_fast_only_local_gain(tmp_path) -> None:
+    score = _result("protein")
+    root_result = RootResult(
+        sequence_id="protein",
+        model_name="fake",
+        initial_sequence="AC",
+        initial_result=score,
+        final_sequence="DC",
+        final_result=score,
+        accepted_mutation_count=1,
+        termination_reason="no_improving_top_candidate_swap",
+        trajectory=(
+            RootStep(0, 2.0, 2.0, 0.0),
+            RootStep(
+                1,
+                2.0,
+                1.8,
+                0.2,
+                position=1,
+                residue_before="A",
+                residue_after="D",
+                probability_before=0.1,
+                probability_after=0.4,
+                local_log_probability_gain=1.386,
+            ),
+        ),
+    )
+    output = tmp_path / "root.json"
+
+    _write_root_results(output, [root_result])
+
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    mutation = payload["results"][0]["trajectory"][1]
+    assert "local_log_probability_gain" not in mutation
+
+
+def test_fast_stop_displays_terminal_pppl_and_keeps_best_root_score() -> None:
+    initial = _result("protein")
+    initial = SequenceResult(**{**initial.__dict__, "pseudo_perplexity": 10.0})
+    best = SequenceResult(**{**initial.__dict__, "sequence": "AC", "pseudo_perplexity": 8.0})
+    result = RootResult(
+        sequence_id="protein",
+        model_name="fake",
+        initial_sequence="AC",
+        initial_result=initial,
+        final_sequence="AC",
+        final_result=best,
+        accepted_mutation_count=2,
+        termination_reason="trailing_mean_not_improving",
+        trajectory=(
+            RootStep(0, 10.0, 10.0, 0.0),
+            RootStep(1, 10.0, 8.0, 2.0, position=1, residue_before="A", residue_after="D"),
+            RootStep(2, 8.0, 9.0, -1.0, position=2, residue_before="C", residue_after="E"),
+        ),
+        search_mode="fast",
+        n_trail=1,
+    )
+
+    rendered = _render_root_result(result)
+    assert "Stopped (trailing PPPL mean stopped improving) at PPPL 9; gain 0" in rendered
+    assert "Final sequence (PPPL 8)" in rendered
 
 
 def test_seq_option_writes_complete_json_and_summary(monkeypatch, tmp_path) -> None:

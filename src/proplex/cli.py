@@ -56,10 +56,13 @@ def _write_root_results(path: Path, results: list[RootResult]) -> None:
     payload_results = []
     for result in results:
         payload = asdict(result)
-        payload["trajectory"] = [
-            {key: value for key, value in step.items() if value is not None}
-            for step in payload["trajectory"]
-        ]
+        trajectory = []
+        for step in payload["trajectory"]:
+            step_payload = {key: value for key, value in step.items() if value is not None}
+            if result.search_mode != "fast":
+                step_payload.pop("local_log_probability_gain", None)
+            trajectory.append(step_payload)
+        payload["trajectory"] = trajectory
         payload_results.append(payload)
     _write_json(path, payload_results)
 
@@ -188,6 +191,7 @@ def _render_root_result(result: RootResult) -> str:
         "sequence_cycle_detected": "sequence cycle detected",
     }
     stop_label = stop_labels.get(result.termination_reason, result.termination_reason)
+    stop_pppl = result.trajectory[-1].pseudo_perplexity_after
     lines = [
         f"[{label}] Initial sequence (PPPL {result.initial_result.pseudo_perplexity:.6g}):",
         _wrap_sequence(result.initial_sequence),
@@ -206,7 +210,7 @@ def _render_root_result(result: RootResult) -> str:
         [
             (
                 f"[{label}] Stopped ({stop_label}) at PPPL "
-                f"{result.final_result.pseudo_perplexity:.6g}; gain 0."
+                f"{stop_pppl:.6g}; gain 0."
             ),
             f"[{label}] Final sequence (PPPL {result.final_result.pseudo_perplexity:.6g}):",
             _wrap_sequence(result.final_sequence),
