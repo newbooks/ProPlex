@@ -60,7 +60,10 @@ def test_root_help_shows_single_sequence_and_fasta_options() -> None:
     assert "--n-trail" in result.stdout
 
 
-def test_root_fasta_writes_json_and_final_multirecord_summary(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("custom_output", [False, True])
+def test_root_fasta_writes_json_and_final_multirecord_summary(
+    monkeypatch, tmp_path, custom_output
+) -> None:
     def root_result(record_id: str, sequence: str, pppl: float) -> RootResult:
         scored = SequenceResult(
             sequence=sequence,
@@ -94,7 +97,12 @@ def test_root_fasta_writes_json_and_final_multirecord_summary(monkeypatch, tmp_p
         ],
     )
 
-    result = runner.invoke(app, ["root", "--fasta", str(fasta)])
+    output = tmp_path / "proteins.root.json"
+    options = []
+    if custom_output:
+        output = tmp_path / "new" / "nested" / "roots.json"
+        options = ["--output", str(output)]
+    result = runner.invoke(app, ["root", "--fasta", str(fasta), *options])
 
     assert result.exit_code == 0
     summary = result.stdout.split("Root summary", maxsplit=1)[1]
@@ -105,7 +113,6 @@ def test_root_fasta_writes_json_and_final_multirecord_summary(monkeypatch, tmp_p
         "Stopped (no improving top-candidate swap); terminal PPPL 2; final root PPPL 2."
         in result.stdout
     )
-    output = tmp_path / "proteins.root.json"
     payload = json.loads(output.read_text(encoding="utf-8"))
     assert [entry["sequence_id"] for entry in payload["results"]] == ["first", "second"]
     assert payload["results"][0]["final_sequence"] == "AC"
@@ -224,6 +231,21 @@ def test_root_rejects_directory_output_before_tracing(monkeypatch, tmp_path) -> 
 
     assert result.exit_code == 1
     assert "[ERROR]: output path is a directory" in result.stderr
+
+
+def test_root_rejects_file_ancestor_before_tracing(monkeypatch, tmp_path) -> None:
+    blocker = tmp_path / "file"
+    blocker.touch()
+    output = blocker / "nested" / "roots.json"
+    monkeypatch.setattr(
+        "proplex.cli.trace_root",
+        lambda *_args, **_kwargs: pytest.fail("tracing started before output validation"),
+    )
+
+    result = runner.invoke(app, ["root", "--seq", "AC", "--output", str(output)])
+
+    assert result.exit_code == 1
+    assert result.stderr == f"[ERROR]: output parent is not a directory: {blocker}\n"
 
 
 @pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink", "default"])

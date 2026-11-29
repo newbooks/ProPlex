@@ -9,6 +9,7 @@ import tempfile
 import textwrap
 from dataclasses import asdict
 from pathlib import Path
+from stat import S_ISDIR
 from typing import Annotated
 
 import typer
@@ -286,6 +287,15 @@ def root(
         result_path = output or _root_default_output_path(fasta)
         if result_path.is_dir():
             raise ProPlexError(f"output path is a directory: {result_path}")
+        for parent in reversed(result_path.absolute().parents):
+            try:
+                mode = parent.stat().st_mode
+            except FileNotFoundError:
+                if parent.is_symlink():
+                    raise ProPlexError(f"output parent is a broken symlink: {parent}") from None
+                continue
+            if not S_ISDIR(mode):
+                raise ProPlexError(f"output parent is not a directory: {parent}")
         if fasta is not None:
             same_path = result_path.resolve() == fasta.resolve()
             if not same_path:
