@@ -89,70 +89,44 @@ def _trace_exact_normalized(
     while True:
         cycle += 1
         tolerance = 1e-12 * max(1.0, current_result.pseudo_perplexity)
-        proposals = [
-            (residue_score.position, residue_score.residue, residue_score.top_candidate,
-             residue_score.probability, residue_score.top_candidate_probability)
-            for residue_score in current_result.residue_scores
-            if residue_score.top_candidate != residue_score.residue
-        ]
-        scored: list[tuple[float, int, str, str, float, float, SequenceResult]] = []
-        for position, old_residue, new_residue, old_probability, new_probability in proposals:
-            mutant = (
-                current_sequence[: position - 1]
-                + new_residue
-                + current_sequence[position:]
-            )
-            mutant_result = _score_normalized(
-                mutant, bundle, model_name, sequence_id, log_progress=False
-            )
-            decrease = current_result.pseudo_perplexity - mutant_result.pseudo_perplexity
-            scored.append(
-                (
-                    decrease,
-                    position,
-                    old_residue,
-                    new_residue,
-                    old_probability,
-                    new_probability,
-                    mutant_result,
-                )
-            )
-
-        if not scored:
-            LOGGER.info(
-                "Root cycle %s: PPPL %.6g; gain 0",
-                cycle,
-                current_result.pseudo_perplexity,
-            )
-            break
-        best_decrease = max(candidate[0] for candidate in scored)
-        if best_decrease <= tolerance:
-            LOGGER.info(
-                "Root cycle %s: PPPL %.6g; gain 0",
-                cycle,
-                current_result.pseudo_perplexity,
-            )
-            break
-
-        tied = [candidate for candidate in scored if best_decrease - candidate[0] <= tolerance]
-        selected = min(
-            tied, key=lambda candidate: (candidate[1], candidate[3])
-        )
-        (
-            _decrease,
-            position,
-            old_residue,
-            new_residue,
-            old_probability,
-            new_probability,
-            trial_result,
-        ) = selected
         before = current_result.pseudo_perplexity
-        current_sequence = (
-            current_sequence[: position - 1]
-            + new_residue
-            + current_sequence[position:]
+        eligible = []
+        best_decrease = tolerance
+        best_profile = None
+        for residue in current_result.residue_scores:
+            position = residue.position
+            replacement = residue.top_candidate
+            if replacement == residue.residue:
+                continue
+            mutant = current_sequence[: position - 1] + replacement + current_sequence[position:]
+            trial = _score_normalized(mutant, bundle, model_name, sequence_id, log_progress=False)
+            decrease = before - trial.pseudo_perplexity
+            if decrease > tolerance:
+                eligible.append((decrease, residue))
+                if decrease > best_decrease:
+                    best_decrease = decrease
+                    best_profile = trial
+            del trial
+
+        if best_profile is None:
+            LOGGER.info("Root cycle %s: PPPL %.6g; gain 0", cycle, before)
+            break
+
+        _, selected = min(
+            (candidate for candidate in eligible if best_decrease - candidate[0] <= tolerance),
+            key=lambda candidate: (candidate[1].position, candidate[1].top_candidate),
         )
+        position = selected.position
+        old_residue, new_residue = selected.residue, selected.top_candidate
+        old_probability = selected.probability
+        new_probability = selected.top_candidate_probability
+        current_sequence = current_sequence[: position - 1] + new_residue + current_sequence[position:]
+        trial_result = best_profile
+        if best_profile.sequence != current_sequence:
+            # Only the largest-gain profile is kept. A near tie can select an earlier position.
+            trial_result = _score_normalized(
+                current_sequence, bundle, model_name, sequence_id, log_progress=False
+            )
         current_result = trial_result
         after = current_result.pseudo_perplexity
         actual_gain = before - after
@@ -224,9 +198,10 @@ def _trace_fast_normalized(
             if residue_score.top_candidate == residue_score.residue:
                 continue
             candidate_probability = residue_score.top_candidate_probability
-            if candidate_probability <= 0.0:
-                continue
-            log_ratio = math.log(candidate_probability) - residue_score.log_probability
+            candidate_log_probability = residue_score.top_candidate_log_probability
+            if candidate_log_probability is None:
+                raise ProPlexError("missing top candidate log probability")
+            log_ratio = candidate_log_probability - residue_score.log_probability
             if log_ratio <= 0.0:
                 continue
             proposals.append(

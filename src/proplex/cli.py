@@ -56,6 +56,12 @@ def _write_root_results(path: Path, results: list[RootResult]) -> None:
     payload_results = []
     for result in results:
         payload = asdict(result)
+        payload.update(
+            initial_pseudo_perplexity=result.initial_result.pseudo_perplexity,
+            initial_psn=result.initial_result.psn,
+            final_pseudo_perplexity=result.final_result.pseudo_perplexity,
+            final_psn=result.final_result.psn,
+        )
         trajectory = []
         for step in payload["trajectory"]:
             step_payload = {
@@ -252,7 +258,10 @@ def root(
     ] = None,
 ) -> None:
     """Trace one sequence or each record in a FASTA file to its PLM root."""
-    if ctx.invoked_subcommand is None and seq is None and fasta is None:
+    if seq is None and fasta is None and all(
+        ctx.get_parameter_source(name).name == "DEFAULT"
+        for name in ("fast", "n_trail", "output")
+    ):
         typer.echo(ctx.get_help())
         raise typer.Exit(code=0)
     if seq is not None and fasta is not None:

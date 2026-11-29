@@ -56,6 +56,7 @@ class ResidueScore:
     probability: float
     top_candidate: str
     top_candidate_probability: float
+    top_candidate_log_probability: float | None = None
 
 
 @dataclass(frozen=True)
@@ -266,7 +267,7 @@ def _normalize_sequence(sequence: str, accepted: frozenset[str]) -> str:
 
 def _top_amino_acid_candidates(
     log_probs: Any, candidate_items: list[tuple[str, int]]
-) -> list[tuple[str, float]]:
+) -> list[tuple[str, float, float]]:
     """Select the best amino-acid token, breaking equal scores alphabetically."""
     import torch
 
@@ -279,8 +280,10 @@ def _top_amino_acid_candidates(
     best_indexes = best_index.detach().cpu().tolist()
     best_probabilities = best_log_probs.exp().detach().cpu().tolist()
     return [
-        (candidate_items[index][0], float(probability))
-        for index, probability in zip(best_indexes, best_probabilities)
+        (candidate_items[index][0], probability, log_probability)
+        for index, probability, log_probability in zip(
+            best_indexes, best_probabilities, best_log_probs.detach().cpu().tolist()
+        )
     ]
 
 
@@ -302,7 +305,7 @@ def _score_normalized(
         targets.append((position, residue, start, end))
 
     log_probabilities: list[float] = []
-    top_candidates: list[tuple[str, float]] = []
+    top_candidates: list[tuple[str, float, float]] = []
     candidate_items = sorted(bundle.residue_token_ids.items())
     with warnings.catch_warnings(), torch.inference_mode():
         warnings.filterwarnings(
@@ -376,6 +379,7 @@ def _score_normalized(
             probability=math.exp(log_probability),
             top_candidate=top_candidates[position - 1][0],
             top_candidate_probability=top_candidates[position - 1][1],
+            top_candidate_log_probability=top_candidates[position - 1][2],
         )
         for position, (residue, log_probability) in enumerate(
             zip(sequence, log_probabilities), start=1

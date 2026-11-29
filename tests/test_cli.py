@@ -110,6 +110,10 @@ def test_root_fasta_writes_json_and_final_multirecord_summary(monkeypatch, tmp_p
     assert [entry["sequence_id"] for entry in payload["results"]] == ["first", "second"]
     assert payload["results"][0]["final_sequence"] == "AC"
     assert payload["results"][1]["final_result"]["pseudo_perplexity"] == 1.5
+    for entry in payload["results"]:
+        for phase in ("initial", "final"):
+            for metric in ("pseudo_perplexity", "psn"):
+                assert entry[f"{phase}_{metric}"] == entry[f"{phase}_result"][metric]
     initial_step = payload["results"][0]["trajectory"][0]
     assert initial_step == {
         "step": 0,
@@ -117,6 +121,13 @@ def test_root_fasta_writes_json_and_final_multirecord_summary(monkeypatch, tmp_p
         "pseudo_perplexity_after": 2.0,
         "pseudo_perplexity_gain": 0.0,
     }
+
+
+@pytest.mark.parametrize("options", [["--fast"], ["--output", "result.json"], ["--n-trail", "10"]])
+def test_root_options_without_sequence_are_usage_errors(options) -> None:
+    result = runner.invoke(app, ["root", *options])
+    assert result.exit_code == 2
+    assert "Option --seq or --fasta is required." in result.stderr
 
 
 def test_root_seq_and_fasta_are_mutually_exclusive() -> None:

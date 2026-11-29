@@ -54,12 +54,14 @@ symbols outside the tokenizer's amino-acid residue alphabet.
    mutant and compute exact full-sequence PPPL using spec 003.
 2. Calculate each actual decrease as `current_pppl - mutant_pppl`. Accept the
    mutant with the largest decrease, only if it exceeds
-   `1e-12 * max(1.0, current_pppl)`. Reuse its scored result as the current
-   state for the next cycle.
-3. Break ties within the tolerance by lower one-based position, then
-   alphabetically earlier replacement. Stop if no trial improves PPPL beyond
-   tolerance. This reaches a local minimum under the proposal rule, not a
-   guaranteed global minimum.
+   `1e-12 * max(1.0, current_pppl)`. Keep the full profile of the trial with
+   the largest decrease and retain only the gain and proposal for other trials.
+3. Among eligible trials within tolerance of the maximum decrease, choose
+   by lower one-based position, then alphabetically earlier replacement.
+   If the tie rule selects a trial whose profile was discarded, score it
+   again to obtain the next cycle's profile.
+4. Stop if no trial improves PPPL beyond tolerance. The stopping point is a
+   local minimum under the proposal rule and tolerance.
 
 Exact mode can require one complete residue-scoring sweep per eligible
 position in each cycle.
@@ -70,8 +72,9 @@ position in each cycle.
    `top_candidate_probability / observed_residue_probability`. Since both
    probabilities share the same full-vocabulary normalization, this ratio is
    equivalent to the local masked log-probability difference
-   `log(top_candidate_probability) - observed_log_probability`. Rank by this
-   log ratio for numerical stability. Skip ratios less than or equal to one.
+   `top_candidate_log_probability - observed_log_probability`, using the original
+   masked log probabilities. Rank by this log ratio for numerical stability.
+   Skip ratios less than or equal to one.
 2. Select exactly one proposal per cycle: the highest ratio. Break ties by
    lower one-based position, then alphabetically earlier replacement.
 3. Score only the selected mutant with exact full-sequence PPPL. Reuse that

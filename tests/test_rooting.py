@@ -26,6 +26,7 @@ def _sequence_result(
             probability=0.2,
             top_candidate=candidates.get(position, residue),
             top_candidate_probability=candidate_probabilities.get(position, 0.4),
+            top_candidate_log_probability=math.log(candidate_probabilities.get(position, 0.4)),
         )
         for position, residue in enumerate(sequence, start=1)
     )
@@ -100,6 +101,31 @@ def test_root_search_breaks_equal_gain_ties_by_position(monkeypatch):
     result = _trace_normalized("AC", object(), "fake")
     assert result.final_sequence == "DC"
     assert result.trajectory[1].position == 1
+
+
+@pytest.mark.parametrize(("earlier_gain", "winner"), [(5e-12, "AE"), (12e-12, "DC")])
+def test_exact_near_ties_only_include_eligible_swaps(monkeypatch, earlier_gain, winner):
+    profiles = {
+        "AC": _sequence_result("AC", 10.0, {1: "D", 2: "E"}),
+        "DC": _sequence_result("DC", 10.0 - earlier_gain),
+        "AE": _sequence_result("AE", 10.0 - 14e-12),
+    }
+    monkeypatch.setattr(
+        "proplex.rooting._score_normalized", lambda sequence, *_args, **_kwargs: profiles[sequence]
+    )
+    assert _trace_normalized("AC", object(), "fake").final_sequence == winner
+
+
+def test_fast_mode_skips_equal_log_probabilities(monkeypatch):
+    initial = _sequence_result("C", 5.0, {1: "A"}, {1: 0.20000000298023224})
+    residue = replace(initial.residue_scores[0], top_candidate_log_probability=math.log(0.2))
+    profiles = {"C": replace(initial, residue_scores=(residue,))}
+    monkeypatch.setattr(
+        "proplex.rooting._score_normalized", lambda sequence, *_args, **_kwargs: profiles[sequence]
+    )
+    result = _trace_normalized("C", object(), "fake", fast=True)
+    assert result.accepted_mutation_count == 0
+    assert result.termination_reason == "no_higher_local_probability_candidate"
 
 
 def test_fast_mode_scores_one_selected_mutant_per_cycle_and_returns_best_seen(monkeypatch, caplog):
