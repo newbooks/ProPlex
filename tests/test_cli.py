@@ -146,6 +146,7 @@ def test_root_invalid_n_trail_uses_usage_error_format(value) -> None:
         (["--seq"], "--seq"),
         (["--seq", "AC", "--n-trail"], "--n-trail"),
         (["--unknown"], "--unknown"),
+        (["--seq", "AC", "extra"], "extra"),
     ],
 )
 def test_root_option_parser_uses_usage_error_format(options, detail) -> None:

@@ -13,7 +13,7 @@ from typing import Annotated
 
 import typer
 from click import Context, UsageError
-from typer.core import TyperGroup
+from typer.core import TyperCommand
 
 from proplex.rooting import RootResult, _trace_fasta_records, trace_root
 from proplex.scoring import ProPlexError, SequenceResult, score_fasta, score_sequence
@@ -22,7 +22,7 @@ LOG_FORMAT = "[%(levelname)s]: %(message)s"
 LOGGER = logging.getLogger(__name__)
 
 
-class RootGroup(TyperGroup):
+class RootCommand(TyperCommand):
     """Format root option parsing errors like other root diagnostics."""
 
     def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
@@ -47,16 +47,6 @@ query_app = typer.Typer(
     add_completion=False,
     context_settings={"help_option_names": ["--help", "-h"]},
 )
-root_app = typer.Typer(
-    cls=RootGroup,
-    name="root",
-    help="Trace a sequence to a low-pseudo-perplexity PLM root.",
-    invoke_without_command=True,
-    add_completion=False,
-    context_settings={"help_option_names": ["--help", "-h"]},
-)
-
-
 def _default_output_path(fasta: Path | None) -> Path:
     if fasta is not None:
         return fasta.with_name(f"{fasta.stem}.proplex.json")
@@ -243,7 +233,10 @@ def _render_root_result(result: RootResult) -> str:
     return "\n".join(lines)
 
 
-@root_app.callback()
+@app.command(
+    cls=RootCommand,
+    help="Trace a sequence to a low-pseudo-perplexity PLM root.",
+)
 def root(
     seq: Annotated[str | None, typer.Option("--seq", help="One protein sequence string.")] = None,
     fasta: Annotated[Path | None, typer.Option("--fasta", help="One or more FASTA records.")] = None,
@@ -325,4 +318,3 @@ def root(
             f"pseudo_perplexity: {result.final_result.pseudo_perplexity:.6g}"
         )
 app.add_typer(query_app, name="query")
-app.add_typer(root_app, name="root")
